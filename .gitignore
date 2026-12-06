@@ -28,5 +28,6 @@ consent_forms/
 
 # OS / editor
 .DS_Store
+*:Zone.Identifier
 .idea/
 .vscode/
