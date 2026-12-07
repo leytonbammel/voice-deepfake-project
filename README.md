@@ -94,6 +94,10 @@ All six preliminary browser trials produced the desired accept-or-reject decisio
 
 The prototype was successfully tested using WSL2 Ubuntu, Python 3.9.25, and pip 24.0. The automated prototype test suite passed. These preliminary results are not sufficient to establish general detection accuracy. Runtime validation of the new batch evaluation script and local calibration remains pending.
 
+### Threshold Calibration Results (Dec 6)
+
+The speaker verification calibration script completed successfully using public benchmark audio. The same-speaker cosine similarity was 0.7748, while four different-speaker comparisons ranged from -0.0048 to 0.0822. The separation margin was 0.6926, with an observed EER of 0.00% and a midpoint threshold of 0.4285. The configured threshold of 0.4000 correctly separated all five benchmark comparisons and was retained. These results are preliminary and do not establish population-level performance.
+
 ## AI tool usage log
 
 | Date | Tool | What it was used for | Human review |
