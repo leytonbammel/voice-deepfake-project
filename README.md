@@ -67,9 +67,37 @@ Only L2-normalized 192-D speaker embedding templates are stored locally under gi
 | **Connor Hurst** | Deepfake detection with AntiDeepfake: integration, threshold tuning. Liveness challenge (random phrase + Whisper transcription). Attack evaluation: replays, TTS / voice-clone attacks, benchmark runs, failure-case analysis. |
 | **Shared** | Consent forms and data collection, README and AI usage log, prototype submission, presentation and live demo. |
 
+## Offline Attack Evaluation (Dec 6)
+
+Implemented `scripts/evaluate_attacks.py` to batch-evaluate physical replay recordings and public benchmark deepfakes with liveness enabled and disabled.
+
+```bash
+python scripts/evaluate_attacks.py --username connor
+python scripts/calibrate_threshold.py
+python scripts/test_prototype.py
+```
+
+The evaluation script writes measured scores to `data/attack_results.md`. All voice recordings, biometric templates, and consent forms must remain local and excluded from Git.
+
+## Preliminary Experimental Results (Dec 6)
+
+| Test | ECAPA Cosine | P(real) | Liveness | Verdict |
+|---|---:|---:|---|---|
+| Genuine login | 0.7711 | 0.9985 | ON | Accept |
+| Wrong speaker | 0.2177 | 1.0000 | OFF | Reject (wrong person) |
+| Level 1 replay | 0.3359 | 0.8244 | ON | Reject (suspected fake or spoof) |
+| Level 2 replay | 0.3359 | 0.8244 | OFF | Reject (wrong person) |
+| AI deepfake 1 | -0.0104 | 0.0000 | OFF | Reject (suspected fake or spoof) |
+| AI deepfake 2 | -0.0519 | 0.0000 | OFF | Reject (suspected fake or spoof) |
+
+All six preliminary browser trials produced the desired accept-or-reject decision. AntiDeepfake alone did not detect the physical replay, demonstrating the importance of combining multiple authentication mechanisms. The genuine login achieved 100% phrase recall, 0% WER, and 586 ms CPU inference time.
+
+The prototype was successfully tested using WSL2 Ubuntu, Python 3.9.25, and pip 24.0. The automated prototype test suite passed. These preliminary results are not sufficient to establish general detection accuracy. Runtime validation of the new batch evaluation script and local calibration remains pending.
+
 ## AI tool usage log
 
 | Date | Tool | What it was used for | Human review |
 |---|---|---|---|
 | 2026-11-22 | Claude Code (Claude Opus 5.5) | Model research and comparison. Python 3.9 / fairseq environment setup. Wrote `src/preprocess.py`, `src/detector.py` (adapted from the AntiDeepfake model card), `scripts/fetch_samples.py` and the two inference test scripts. Checked citation metadata. Drafted this README and the Nov 22 report. | Ran the scripts and checked the outputs. Reviewed the model choices, citations and labor division. |
 | 2026-12-06 | Antigravity (Gemini 4 Carbon) | Planned and implemented the Dec 6 functional prototype: PyAV fallback & validation in `src/preprocess.py`, ECAPA-TDNN enrollment/verification in `src/verifier.py`, threshold calibration in `scripts/calibrate_threshold.py`, random-phrase + `faster-whisper` liveness in `src/liveness.py`, 3-way decision pipeline in `src/auth.py`, FastAPI server + 16 kHz PCM WAV browser UI (`src/app.py`, `src/static/`), and end-to-end HTTP test (`scripts/test_prototype.py`). | Reviewed plan, confirmed liveness and UI architecture, and verified calibration and end-to-end test outputs. |
+| 2026-12-06 | ChatGPT (GPT-6.2) | Inspected prototype source, implemented the batch attack evaluation script, assisted with WSL2 and Python environment setup, documented experimental results, updated README, and drafted the functional prototype report. | Connor successfully configured the environment, passed the automated prototype tests, performed voice enrollment and six authentication trials, and captured screenshots of measured results. Batch evaluation and local calibration runtime verification remain pending. |
