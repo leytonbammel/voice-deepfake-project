@@ -107,13 +107,19 @@ def main() -> None:
         )
 
     test_user = "prototype_test_user"
+    prev_bypass = getattr(app.state, "allow_liveness_bypass", False)
+    app.state.allow_liveness_bypass = False
     with TestClient(app) as client:
         try:
             # 0. Health check
             r = client.get("/api/health")
             assert r.status_code == 200, r.text
             health = r.json()
-            print(f"[PASS] GET /api/health -> models={health['models']}, thresholds={health['thresholds']}")
+            assert health.get("liveness_bypass_allowed") is False, health
+            print(
+                f"[PASS] GET /api/health -> liveness_bypass_allowed={health['liveness_bypass_allowed']}, "
+                f"models={health['models']}, thresholds={health['thresholds']}"
+            )
 
             # 1a. Reject synthetic spoof audio during enrollment
             fake_bytes = clips["fake_clip"].read_bytes()
@@ -142,14 +148,36 @@ def main() -> None:
                 f"P(real)={[c['prob_real'] for c in enr['clips']]})"
             )
 
+            # 1c. Duplicate enrollment without overwrite=true -> 409 Conflict
+            r = client.post(
+                "/api/enroll",
+                data={"username": test_user},
+                files=[("files", (name, data, "audio/wav")) for name, data in clips["enroll_clips"]],
+            )
+            assert r.status_code == 409, f"Expected 409 on duplicate enroll, got {r.status_code}: {r.text}"
+            print(f"[PASS] Duplicate enrollment rejected (409): {r.json()['detail']}")
+
             genuine_bytes = clips["genuine_login"].read_bytes()
 
-            # 2. Genuine held-out login (liveness bypassed for pre-recorded test clip) -> Accept
+            # 2a. Client liveness bypass must be rejected with 403 when server setting is off
             r = client.post(
                 "/api/login",
                 data={"username": test_user, "enforce_liveness": "false"},
                 files={"file": (clips["genuine_login"].name, genuine_bytes, "audio/wav")},
             )
+            assert r.status_code == 403, f"Expected 403 blocking liveness bypass, got {r.status_code}: {r.text}"
+            print(f"[PASS] Client liveness bypass blocked (403): {r.json()['detail']}")
+
+            # 2b. Genuine held-out login (explicitly enable server bypass for pre-recorded test clip) -> Accept
+            app.state.allow_liveness_bypass = True
+            try:
+                r = client.post(
+                    "/api/login",
+                    data={"username": test_user, "enforce_liveness": "false"},
+                    files={"file": (clips["genuine_login"].name, genuine_bytes, "audio/wav")},
+                )
+            finally:
+                app.state.allow_liveness_bypass = False
             assert r.status_code == 200, r.text
             res_accept = r.json()
             assert res_accept["outcome"] == OUTCOME_ACCEPT, res_accept
@@ -206,13 +234,17 @@ def main() -> None:
                 f"prompt='{ch['phrase']}' | recall={res_replay['liveness']['word_recall']:.2f}"
             )
 
-            # 5. Wrong real speaker -> Reject (wrong person)
+            # 5. Wrong real speaker (file-mode bypass explicitly enabled) -> Reject (wrong person)
             impostor_bytes = clips["impostor_clip"].read_bytes()
-            r = client.post(
-                "/api/login",
-                data={"username": test_user, "enforce_liveness": "false"},
-                files={"file": (clips["impostor_clip"].name, impostor_bytes, "audio/wav")},
-            )
+            app.state.allow_liveness_bypass = True
+            try:
+                r = client.post(
+                    "/api/login",
+                    data={"username": test_user, "enforce_liveness": "false"},
+                    files={"file": (clips["impostor_clip"].name, impostor_bytes, "audio/wav")},
+                )
+            finally:
+                app.state.allow_liveness_bypass = False
             assert r.status_code == 200, r.text
             res_wrong = r.json()
             assert res_wrong["outcome"] == OUTCOME_REJECT_SPEAKER, res_wrong
@@ -222,12 +254,16 @@ def main() -> None:
                 f"P(real)={res_wrong['detection']['prob_real']:.4f}"
             )
 
-            # 6. Deepfake spoof clip -> Reject (suspected fake or spoof)
-            r = client.post(
-                "/api/login",
-                data={"username": test_user, "enforce_liveness": "false"},
-                files={"file": (clips["fake_clip"].name, fake_bytes, "audio/wav")},
-            )
+            # 6. Deepfake spoof clip (file-mode bypass explicitly enabled) -> Reject (suspected fake or spoof)
+            app.state.allow_liveness_bypass = True
+            try:
+                r = client.post(
+                    "/api/login",
+                    data={"username": test_user, "enforce_liveness": "false"},
+                    files={"file": (clips["fake_clip"].name, fake_bytes, "audio/wav")},
+                )
+            finally:
+                app.state.allow_liveness_bypass = False
             assert r.status_code == 200, r.text
             res_fake = r.json()
             assert res_fake["outcome"] == OUTCOME_REJECT_SPOOF, res_fake
@@ -238,6 +274,7 @@ def main() -> None:
                 f"P(fake)={res_fake['detection']['prob_fake']:.4f}"
             )
         finally:
+            app.state.allow_liveness_bypass = prev_bypass
             client.delete(f"/api/users/{test_user}")
 
     print("\nAll prototype end-to-end tests PASSED.")
