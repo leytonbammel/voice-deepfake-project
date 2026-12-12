@@ -62,7 +62,7 @@ flowchart TD
     ver -- "Yes" --> acc
 ```
 
-Decision priority is strictly enforced in `src/auth.py`: **spoof detection first**, then **liveness challenge**, then **speaker identity**, with inclusive (`>=` / `<=`) boundary checks. All frontend assets (`src/static/`) are vanilla HTML, CSS, and JavaScript with no build step or external CDN dependencies so live demonstrations work offline once models are cached.
+Decision priority is strictly enforced in `src/auth.py`: **spoof detection first**, then **liveness challenge**, then **speaker identity**, with inclusive (`>=` / `<=`) boundary checks. The app never stores raw audio. It is decoded in memory and only the 192-D embedding template is persisted; uploads over 1 MB may be spooled by the web framework to a temporary file that is deleted after the request. All frontend assets (`src/static/`) are vanilla HTML, CSS, and JavaScript with no build step or external CDN dependencies so live demonstrations work offline once models are cached.
 
 ## Models
 
@@ -90,7 +90,7 @@ Because the wav2vec 2.0 backbone is pretrained on large corpora of natural speec
 
 | Check | Default Threshold | Rationale |
 |---|---|---|
-| Speaker verification (`ECAPA-TDNN`) | Cosine `>= 0.40` | Chosen above the SpeechBrain `0.25` starting default based on multi-speaker calibration across 10 labelled speakers (see below). Yields `0.00%` FRR (`0/26`) and `0.83%` FAR (`3/360`) on single-clip pairs while leaving room for cross-session microphone variation and averaged 2–5 clip templates. |
+| Speaker verification (`ECAPA-TDNN`) | Cosine `>= 0.40` | Set at `0.40` on Dec 6 from a 5-pair check. The Dec 11 calibration (10 speakers, 26 same / 360 different pairs) supports it: FRR `0.00%` (`0/26`) and FAR `0.83%` (`3/360`). On this cohort, `0.45` would give `0/360` FAR with `0/26` FRR. We kept `0.40` to leave margin for on-the-spot enrollment in a noisy room. |
 | Deepfake detection (`NII AntiDeepfake`) | `P(real) >= 0.8128` | Published In-the-Wild Equal Error Rate (EER) operating point from the official `nii-yamagishilab/wav2vec-small-anti-deepfake` model card. Applied during both enrollment screening and login. |
 | Liveness phrase match (`faster-whisper tiny.en`) | Ordered word recall `>= 0.75` and `WER <= 0.60` | Uses longest common subsequence (LCS) recall over 5 phonetically distinct words (`>= 4/5` words in order) so one minor `tiny.en` ASR slip does not falsely reject a live user, while `WER <= 0.60` blocks word-stuffing and random pre-recorded replays. |
 
@@ -108,14 +108,14 @@ Running `python scripts/fetch_samples.py --calib-speakers 8 --calib-per-speaker 
 | Configured app threshold | `0.4000` |
 | FAR / FRR at `0.4000` | `0.83%` (`3/360`) / `0.00%` (`0/26`) |
 
-All 3 false accepts at `0.40` occurred between archival British recordings of two distinct public figures (`alec_guinness` vs `winston_churchill`, cosines `0.4057`–`0.4435`). The default remains `0.40` and can be tuned via `VOICE_AUTH_VERIFY_THRESHOLD`.
+All 3 false accepts at `0.40` occurred between archival British recordings of two distinct public figures (`alec_guinness` vs `winston_churchill`, cosines `0.4057`–`0.4435`). The Dec 11 calibration checks the `0.40` threshold set on Dec 6: on this cohort, `0.45` would achieve `0/360` FAR with `0/26` FRR, while we kept `0.40` as the default to leave margin for on-the-spot enrollment in a noisy room (configurable via `VOICE_AUTH_VERIFY_THRESHOLD`).
 
 ## Security Model
 
 - **Single-use, expiring liveness challenges:** `GET /api/challenge` draws 5 concrete, phonetically distinct words via `secrets.SystemRandom` and stores a token in `ChallengeStore` with a 180-second TTL. `POST /api/login` consumes the nonce on use; replays, reused IDs, unknown IDs, and expired tokens return HTTP `400`.
 - **Server-side liveness bypass gate:** Clients cannot silently disable liveness. By default (`VOICE_AUTH_ALLOW_LIVENESS_BYPASS` unset/off), sending `enforce_liveness=false` to `POST /api/login` returns HTTP `403`, and the UI locks the liveness checkbox on. Setting `VOICE_AUTH_ALLOW_LIVENESS_BYPASS=1` on the server explicitly enables file-mode testing.
-- **Biometric data minimization:** Enrollment extracts and averages L2-normalized 192-D ECAPA-TDNN embeddings into gitignored `enrollments/<slug>.json`. Raw audio bytes are processed in memory and never saved to disk.
-- **Input validation & error handling:** Per-file uploads are read in bounded chunks capped at 10 MiB (HTTP `413`), raw audio duration is capped at 30 s (`AudioValidationError` -> HTTP `400`), enrollment requires 2–5 clips (HTTP `400`), re-enrolling an existing user returns HTTP `409` unless `overwrite=true` is explicitly confirmed, invalid usernames return HTTP `400`, and an application-wide exception handler logs full server tracebacks while returning sanitized HTTP `500` JSON (`{"detail": "Internal error: ..."}`).
+- **Biometric data minimization:** The app never stores raw audio. It is decoded in memory and only the 192-D embedding template is persisted under gitignored `enrollments/<slug>.json`; uploads over 1 MB may be spooled by the web framework to a temporary file that is deleted after the request.
+- **Input validation & error handling:** Uploads are capped at 10 MiB per file (HTTP `413`), raw audio duration is capped at 30 s (`AudioValidationError` -> HTTP `400`), enrollment requires 2–5 clips (HTTP `400`), re-enrolling an existing user returns HTTP `409` unless `overwrite=true` is explicitly confirmed, invalid usernames return HTTP `400`, and an application-wide exception handler logs full server tracebacks while returning sanitized HTTP `500` JSON (`{"detail": "Internal error: ..."}`).
 
 ## Configuration
 

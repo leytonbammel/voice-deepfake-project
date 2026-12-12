@@ -3,6 +3,7 @@
 // disabled so browser WebRTC DSP does not introduce artifacts that mimic vocoders.
 
 const TARGET_SR = 16000;
+const MAX_RECORD_SEC = 30;
 const INITIAL_ENROLL_SLOTS = 3;
 const MAX_ENROLL_SLOTS = 5;
 const ENROLL_PROMPTS = [
@@ -55,7 +56,9 @@ function encodeWav16kMono(chunks, srcSampleRate) {
     merged.set(c, offset);
     offset += c.length;
   }
-  const pcm = downsampleLinear(merged, srcSampleRate, TARGET_SR);
+  const rawPcm = downsampleLinear(merged, srcSampleRate, TARGET_SR);
+  const maxPcmSamples = TARGET_SR * MAX_RECORD_SEC;
+  const pcm = rawPcm.length > maxPcmSamples ? rawPcm.subarray(0, maxPcmSamples) : rawPcm;
   const buffer = new ArrayBuffer(44 + pcm.length * 2);
   const view = new DataView(buffer);
 
@@ -150,17 +153,31 @@ class WavMicRecorder {
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
     this.chunks = [];
+    this.totalSamples = 0;
+    this.maxSrcSamples = Math.floor(MAX_RECORD_SEC * this.ctx.sampleRate);
     this.startTime = performance.now();
     this.recording = true;
 
     this.processor.onaudioprocess = (ev) => {
       if (!this.recording) return;
       const data = ev.inputBuffer.getChannelData(0);
-      this.chunks.push(new Float32Array(data));
+      const remaining = this.maxSrcSamples - this.totalSamples;
+      if (remaining <= 0) {
+        this.stop(true);
+        return;
+      }
+      const slice = data.length > remaining
+        ? new Float32Array(data.subarray(0, remaining))
+        : new Float32Array(data);
+      this.chunks.push(slice);
+      this.totalSamples += slice.length;
       let sum = 0;
-      for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-      const rms = Math.sqrt(sum / data.length);
+      for (let i = 0; i < slice.length; i++) sum += slice[i] * slice[i];
+      const rms = Math.sqrt(sum / slice.length);
       this.onLevel(Math.min(100, rms * 350));
+      if (this.totalSamples >= this.maxSrcSamples) {
+        this.stop(true);
+      }
     };
 
     // Route through a muted gain node so ScriptProcessorNode ticks without feedback.
@@ -171,16 +188,18 @@ class WavMicRecorder {
     this.silentGain.connect(this.ctx.destination);
 
     this.timerId = setInterval(() => {
-      const sec = (performance.now() - this.startTime) / 1000;
-      this.onTick(sec);
+      const elapsed = (performance.now() - this.startTime) / 1000;
+      this.onTick(Math.min(MAX_RECORD_SEC, elapsed));
+      if (elapsed >= MAX_RECORD_SEC) {
+        this.stop(true);
+      }
     }, 100);
   }
 
-  stop() {
+  stop(autoStopped = false) {
     if (!this.recording) return;
     this.recording = false;
     clearInterval(this.timerId);
-    const dur = (performance.now() - this.startTime) / 1000;
     const sr = this.ctx ? this.ctx.sampleRate : TARGET_SR;
     try { this.processor.disconnect(); } catch (_) {}
     try { this.source.disconnect(); } catch (_) {}
@@ -189,7 +208,10 @@ class WavMicRecorder {
     if (this.ctx) this.ctx.close();
     this.onLevel(0);
     const blob = encodeWav16kMono(this.chunks, sr);
-    this.onDone(blob, dur);
+    const pcmSamples = Math.max(0, (blob.size - 44) / 2);
+    const dur = Math.min(MAX_RECORD_SEC, pcmSamples / TARGET_SR);
+    this.onTick(dur);
+    this.onDone(blob, dur, autoStopped);
   }
 }
 
@@ -515,8 +537,13 @@ function stopActiveRecorderIfAny() {
   }
 }
 
+function formatRecTimer(sec) {
+  return `${sec.toFixed(1)}s / ${MAX_RECORD_SEC}s`;
+}
+
 function attachRecorder({ btn, timerEl, meterEl, statusEl, previewEl, fileInput, errorBannerId, onClipReady }) {
   let rec = null;
+  timerEl.textContent = formatRecTimer(0);
 
   btn.addEventListener("click", async () => {
     if (!state.backendReady) return;
@@ -526,17 +553,19 @@ function attachRecorder({ btn, timerEl, meterEl, statusEl, previewEl, fileInput,
     }
     stopActiveRecorderIfAny();
     showError(errorBannerId, "");
+    timerEl.textContent = formatRecTimer(0);
     rec = new WavMicRecorder({
       onLevel: (pct) => { meterEl.style.width = `${pct}%`; },
-      onTick: (sec) => { timerEl.textContent = `${sec.toFixed(1)}s`; },
-      onDone: (blob, dur) => {
+      onTick: (sec) => { timerEl.textContent = formatRecTimer(sec); },
+      onDone: (blob, dur, autoStopped) => {
         state.activeRecorder = null;
         btn.textContent = "Record Microphone";
         btn.classList.remove("recording");
         const url = URL.createObjectURL(blob);
         previewEl.src = url;
         previewEl.hidden = false;
-        statusEl.textContent = `Recorded 16 kHz WAV (${dur.toFixed(1)}s, ${(blob.size / 1024).toFixed(0)} KB)`;
+        const prefix = autoStopped ? `Auto-stopped at ${MAX_RECORD_SEC}s limit — recorded` : "Recorded";
+        statusEl.textContent = `${prefix} 16 kHz WAV (${dur.toFixed(1)}s, ${(blob.size / 1024).toFixed(0)} KB)`;
         statusEl.classList.remove("error");
         statusEl.classList.add("ready");
         onClipReady(blob, "recording.wav");
@@ -585,7 +614,7 @@ function appendEnrollSlot(idx) {
   slot.innerHTML = `
     <div class="slot-header">
       <span class="slot-title">Enrollment Sample ${idx + 1}${reqLabel}</span>
-      <span class="rec-timer" id="enr-timer-${idx}">0.0s</span>
+      <span class="rec-timer" id="enr-timer-${idx}">${formatRecTimer(0)}</span>
     </div>
     <div class="slot-prompt"><span class="slot-prompt-label">Read aloud:</span>"${escapeHtml(promptText)}"</div>
     <div class="recorder-controls">
