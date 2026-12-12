@@ -20,6 +20,11 @@
       </div>
     </header>
 
+    <div class="startup-banner" id="startup-banner" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="startup-text">Connecting to backend and loading ML models (ECAPA-TDNN, AntiDeepfake, Whisper) on CPU&hellip; Actions will unlock when ready.</span>
+    </div>
+
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="login" role="tab" aria-selected="true">Authenticate (Login)</button>
       <button class="tab" data-tab="enroll" role="tab" aria-selected="false">Enroll User</button>
@@ -42,26 +47,26 @@
           <div class="challenge-box">
             <div class="challenge-header">
               <span class="challenge-label">Random Liveness Phrase</span>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-new-challenge">New Phrase</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-new-challenge" disabled>New Phrase</button>
             </div>
-            <div class="challenge-phrase" id="challenge-phrase">Loading challenge...</div>
+            <div class="challenge-phrase" id="challenge-phrase">Waiting for backend...</div>
             <div class="challenge-meta" id="challenge-meta">Read all 5 words clearly in order. Single-use nonce.</div>
           </div>
 
-          <label class="checkbox-row">
-            <input type="checkbox" id="enforce-liveness" checked />
+          <label class="checkbox-row locked" id="liveness-toggle-row">
+            <input type="checkbox" id="enforce-liveness" checked disabled />
             <span>
               <strong>Enforce random-phrase liveness check (Whisper ASR)</strong><br />
-              <small>Uncheck only when uploading pre-recorded benchmark clips that do not speak the phrase above.</small>
+              <small id="liveness-toggle-note">Locked on by server policy to prevent replay attacks (set <code>VOICE_AUTH_ALLOW_LIVENESS_BYPASS=1</code> on server for offline file tests).</small>
             </span>
           </label>
 
           <div class="recorder-box" id="login-recorder">
             <div class="recorder-controls">
-              <button type="button" class="btn btn-record" id="login-rec-btn">Record Microphone</button>
-              <label class="btn btn-secondary upload-label">
+              <button type="button" class="btn btn-record" id="login-rec-btn" disabled>Record Microphone</button>
+              <label class="btn btn-secondary upload-label disabled" id="login-upload-label">
                 Upload Audio File
-                <input type="file" id="login-file-input" accept="audio/*,.wav,.m4a,.mp3,.flac,.ogg,.webm" hidden />
+                <input type="file" id="login-file-input" accept="audio/*,.wav,.m4a,.mp3,.flac,.ogg,.webm" hidden disabled />
               </label>
               <span class="rec-timer" id="login-timer">0.0s</span>
             </div>
@@ -85,6 +90,7 @@
           <div id="login-result" hidden>
             <div class="verdict-banner" id="verdict-banner">
               <div class="verdict-title" id="verdict-title">Accept</div>
+              <div class="verdict-failed-check" id="verdict-failed-check" hidden></div>
               <div class="verdict-reason" id="verdict-reason"></div>
               <div class="verdict-meta" id="verdict-meta"></div>
             </div>
@@ -145,7 +151,7 @@
       <div class="grid-two">
         <div class="card">
           <h2>Enroll a New Speaker</h2>
-          <p class="hint">Record or upload 3 short voice clips (at least 2 required). Clips are screened by AntiDeepfake and averaged into a 192-D ECAPA-TDNN template. No raw audio is saved.</p>
+          <p class="hint">Record or upload 2&ndash;5 short voice clips (3 recommended). Read the prompt sentence in each slot; clips are screened by AntiDeepfake and averaged into a 192-D ECAPA-TDNN template. No raw audio is saved.</p>
 
           <div class="field">
             <label for="enroll-username">Username</label>
@@ -154,11 +160,16 @@
 
           <div id="enroll-slots" class="slots-list"></div>
 
+          <div class="slot-actions-row">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-slot" disabled>+ Add Sample Slot (up to 5)</button>
+          </div>
+
           <button type="button" class="btn btn-primary btn-full" id="btn-enroll" disabled>
             Enroll Speaker Template
           </button>
           <div class="error-banner" id="enroll-error" hidden></div>
           <div class="success-banner" id="enroll-success" hidden></div>
+          <div class="warning-banner" id="enroll-warning" hidden></div>
         </div>
 
         <div class="card">

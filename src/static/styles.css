@@ -69,6 +69,35 @@ body {
   border-radius: 999px;
 }
 
+.startup-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 0.88rem;
+}
+
+.startup-banner[hidden] { display: none; }
+
+.spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(186, 230, 253, 0.3);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 .tabs {
   display: flex;
   gap: 8px;
@@ -190,6 +219,9 @@ input[type="text"], select {
   color: var(--muted);
 }
 
+.challenge-meta.expiring { color: #fcd34d; font-weight: 600; }
+.challenge-meta.expired { color: #fca5a5; font-weight: 600; }
+
 .checkbox-row {
   display: flex;
   gap: 10px;
@@ -197,6 +229,11 @@ input[type="text"], select {
   margin-bottom: 14px;
   font-size: 0.88rem;
   cursor: pointer;
+}
+
+.checkbox-row.locked {
+  cursor: default;
+  opacity: 0.88;
 }
 
 .checkbox-row input { margin-top: 3px; }
@@ -219,10 +256,28 @@ input[type="text"], select {
 
 .slot-title { font-weight: 600; font-size: 0.9rem; }
 .slot-prompt {
-  font-size: 0.83rem;
-  color: var(--muted);
-  font-style: italic;
-  margin-bottom: 8px;
+  font-size: 0.88rem;
+  color: #e2e8f0;
+  background: #0b1220;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 6px 0 9px;
+}
+
+.slot-prompt-label {
+  color: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-right: 6px;
+}
+
+.slot-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: -4px 0 12px;
 }
 
 .recorder-controls {
@@ -261,6 +316,7 @@ input[type="text"], select {
 }
 
 .clip-status.ready { color: var(--green); }
+.clip-status.error { color: #fca5a5; }
 
 audio {
   width: 100%;
@@ -320,6 +376,11 @@ audio {
 .btn-sm { padding: 5px 10px; font-size: 0.8rem; }
 .btn-full { width: 100%; padding: 11px 16px; font-size: 0.98rem; }
 .upload-label { cursor: pointer; }
+.upload-label.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 
 .empty-state {
   color: var(--muted);
@@ -361,6 +422,20 @@ audio {
 .verdict-banner.accept .verdict-title { color: #86efac; }
 .verdict-banner.reject-speaker .verdict-title { color: #fcd34d; }
 .verdict-banner.reject-spoof .verdict-title { color: #fca5a5; }
+
+.verdict-failed-check {
+  display: inline-block;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 6px;
+  margin-bottom: 6px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.verdict-banner.reject-spoof .verdict-failed-check { color: #fecaca; }
+.verdict-banner.reject-speaker .verdict-failed-check { color: #fde68a; }
 
 .verdict-reason { font-size: 0.9rem; color: var(--text); }
 .verdict-meta { font-size: 0.78rem; color: var(--muted); margin-top: 6px; }
@@ -445,7 +520,7 @@ audio {
   line-height: 1.5;
 }
 
-.error-banner, .success-banner {
+.error-banner, .success-banner, .warning-banner {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 8px;
@@ -462,6 +537,27 @@ audio {
   background: var(--green-bg);
   border: 1px solid rgba(34, 197, 94, 0.45);
   color: #bbf7d0;
+}
+
+.warning-banner {
+  background: var(--amber-bg);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fde68a;
+}
+
+.enroll-summary-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.enroll-clip-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.83rem;
+}
+
+.enroll-clip-list li {
+  margin: 2px 0;
 }
 
 .users-list {
