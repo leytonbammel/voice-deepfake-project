@@ -20,8 +20,14 @@ MODEL_ID = "speechbrain/spkrec-ecapa-voxceleb"
 DEFAULT_SAVEDIR = ROOT / "pretrained_models" / "ecapa"
 DEFAULT_ENROLLMENTS_DIR = ROOT / "enrollments"
 DEFAULT_VERIFICATION_THRESHOLD = float(os.getenv("VOICE_AUTH_VERIFY_THRESHOLD", "0.40"))
+MIN_ENROLL_CLIPS = 2
+MAX_ENROLL_CLIPS = 5
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9 _-]{1,40}$")
+
+
+class UserExistsError(Exception):
+    """Raised when enrolling an existing username without overwrite=True."""
 
 
 def sanitize_username(username: str) -> tuple[str, str]:
@@ -79,11 +85,26 @@ class SpeakerVerifier:
             return False
         return self._template_path(slug).exists()
 
-    def enroll(self, username: str, wavs: list[torch.Tensor], min_clips: int = 2) -> dict:
+    def enroll(
+        self,
+        username: str,
+        wavs: list[torch.Tensor],
+        min_clips: int = MIN_ENROLL_CLIPS,
+        max_clips: int = MAX_ENROLL_CLIPS,
+        overwrite: bool = False,
+    ) -> dict:
         """Enroll a user by averaging L2-normalized embeddings across multiple clips."""
         slug, display = sanitize_username(username)
-        if len(wavs) < min_clips:
-            raise ValueError(f"Enrollment requires at least {min_clips} audio clips (got {len(wavs)}).")
+        if len(wavs) < min_clips or len(wavs) > max_clips:
+            raise ValueError(
+                f"Enrollment requires between {min_clips} and {max_clips} audio clips (got {len(wavs)})."
+            )
+
+        dst = self._template_path(slug)
+        if not overwrite and dst.exists():
+            raise UserExistsError(
+                f"User '{display}' is already enrolled. Set overwrite=true to replace the existing voice template."
+            )
 
         embs = [self.extract_embedding(w) for w in wavs]
         pair_scores: list[float] = []
@@ -108,7 +129,6 @@ class SpeakerVerifier:
             "embedding": [float(x) for x in centroid.tolist()],
         }
 
-        dst = self._template_path(slug)
         tmp = dst.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(record, indent=2), encoding="utf-8")
         os.replace(tmp, dst)

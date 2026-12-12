@@ -17,6 +17,7 @@ import torch
 import torchaudio
 
 TARGET_SR = 16_000
+MAX_RAW_DURATION_SEC = 30.0
 AudioSource = Union[str, Path, bytes, bytearray]
 
 
@@ -111,6 +112,7 @@ def validate_audio(
     sr: int = TARGET_SR,
     min_duration_sec: float = 0.8,
     min_rms: float = 1e-4,
+    max_duration_sec: float = MAX_RAW_DURATION_SEC,
 ) -> dict:
     """Validate a 1-D waveform and return trimmed + loudness-normalised tensors with stats."""
     if wav.ndim != 1 or wav.numel() == 0:
@@ -119,6 +121,10 @@ def validate_audio(
         raise AudioValidationError("Audio waveform contains invalid (NaN/Inf) samples.")
 
     raw_duration_sec = wav.numel() / sr
+    if raw_duration_sec > max_duration_sec:
+        raise AudioValidationError(
+            f"Recording is too long ({raw_duration_sec:.1f}s; maximum allowed is {max_duration_sec:.0f}s)."
+        )
     rms = float(wav.pow(2).mean().sqrt().item())
     if rms < min_rms:
         raise AudioValidationError(

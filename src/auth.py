@@ -17,8 +17,14 @@ from src.detector import MODEL_ID as DETECTOR_MODEL_ID
 from src.detector import load_detector, score_waveform
 from src.liveness import ChallengeStore, LivenessChecker, score_phrase_match
 from src.preprocess import AudioSource, AudioValidationError, load_audio, validate_audio
-from src.verifier import MODEL_ID as VERIFIER_MODEL_ID
-from src.verifier import SpeakerVerifier, sanitize_username
+from src.verifier import (
+    MAX_ENROLL_CLIPS,
+    MIN_ENROLL_CLIPS,
+    MODEL_ID as VERIFIER_MODEL_ID,
+    SpeakerVerifier,
+    UserExistsError,
+    sanitize_username,
+)
 
 OUTCOME_ACCEPT = "Accept"
 OUTCOME_REJECT_SPEAKER = "Reject (wrong person)"
@@ -66,16 +72,28 @@ class VoiceAuthenticator:
             },
         }
 
+    def _score_detection(self, wav) -> dict:
+        """Score a preprocessed 1-D waveform with the deepfake detector (seam for unit tests)."""
+        return score_waveform(self.detector, wav)
+
     def enroll_user(
         self,
         username: str,
         audio_sources: list[AudioSource],
-        min_clips: int = 2,
+        min_clips: int = MIN_ENROLL_CLIPS,
+        max_clips: int = MAX_ENROLL_CLIPS,
+        overwrite: bool = False,
     ) -> dict:
         """Validate, screen for deepfakes, and enroll a user's averaged speaker template."""
-        sanitize_username(username)
-        if len(audio_sources) < min_clips:
-            raise ValueError(f"Please provide at least {min_clips} voice clips (got {len(audio_sources)}).")
+        _, display = sanitize_username(username)
+        if len(audio_sources) < min_clips or len(audio_sources) > max_clips:
+            raise ValueError(
+                f"Enrollment requires between {min_clips} and {max_clips} voice clips (got {len(audio_sources)})."
+            )
+        if not overwrite and self.verifier.user_exists(username):
+            raise UserExistsError(
+                f"User '{display}' is already enrolled. Confirm overwrite to replace the existing voice template."
+            )
 
         processed_wavs = []
         clip_reports = []
@@ -87,7 +105,7 @@ class VoiceAuthenticator:
                 raise AudioValidationError(f"Clip {idx}: {exc}") from exc
 
             with self._infer_lock:
-                probs = score_waveform(self.detector, info["trimmed"])
+                probs = self._score_detection(info["trimmed"])
 
             if probs["real"] < self.detection_threshold:
                 raise AudioValidationError(
@@ -107,7 +125,13 @@ class VoiceAuthenticator:
             )
 
         with self._infer_lock:
-            summary = self.verifier.enroll(username, processed_wavs, min_clips=min_clips)
+            summary = self.verifier.enroll(
+                username,
+                processed_wavs,
+                min_clips=min_clips,
+                max_clips=max_clips,
+                overwrite=overwrite,
+            )
         summary["clips"] = clip_reports
         return summary
 
@@ -121,6 +145,7 @@ class VoiceAuthenticator:
         """Run deepfake detection, liveness phrase check, and speaker verification on one clip."""
         t0 = time.perf_counter()
 
+        sanitize_username(username)
         if not self.verifier.user_exists(username):
             raise KeyError(f"User '{username}' is not enrolled.")
         if enforce_liveness and not expected_phrase:
@@ -132,7 +157,7 @@ class VoiceAuthenticator:
         proc_wav = audio_info["preprocessed"]
 
         with self._infer_lock:
-            det_probs = score_waveform(self.detector, trimmed_wav)
+            det_probs = self._score_detection(trimmed_wav)
             if enforce_liveness:
                 live_res = self.liveness.verify_phrase(trimmed_wav, expected_phrase)
             else:

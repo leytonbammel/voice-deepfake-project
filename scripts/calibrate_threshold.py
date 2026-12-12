@@ -42,14 +42,20 @@ def collect_clips() -> tuple[dict[str, list[Path]], list[Path]]:
     rec_dir = ROOT / "data" / "recordings"
     if rec_dir.exists():
         for wav in sorted(rec_dir.glob("*.wav")):
-            speaker = wav.stem.split("_")[0].lower()
+            speaker = wav.stem.rsplit("_", 1)[0].lower()
             groups[f"rec:{speaker}"].append(wav)
 
     libri_dir = ROOT / "data" / "samples" / "librispeech"
     if libri_dir.exists():
         for wav in sorted(libri_dir.glob("*.wav")):
-            speaker = wav.stem.split("_")[0].lower()
+            speaker = wav.stem.rsplit("_", 1)[0].lower()
             groups[f"libri:{speaker}"].append(wav)
+
+    calib_dir = ROOT / "data" / "samples" / "calib"
+    if calib_dir.exists():
+        for wav in sorted(calib_dir.glob("*.wav")):
+            speaker = wav.stem.rsplit("_", 1)[0].lower()
+            groups[f"calib:{speaker}"].append(wav)
 
     itw_reals: list[Path] = []
     itw_dir = ROOT / "data" / "samples" / "itw"
@@ -60,19 +66,26 @@ def collect_clips() -> tuple[dict[str, list[Path]], list[Path]]:
 
 
 def compute_eer(same_scores: list[float], diff_scores: list[float]) -> tuple[float, float]:
-    """Compute approximate EER and threshold over all candidate split points."""
-    candidates = sorted(set(same_scores + diff_scores))
-    best_diff = 2.0
+    """Compute EER and threshold over observed scores and consecutive midpoints."""
+    pts = sorted(set(same_scores + diff_scores))
+    candidates = sorted(set(pts + [0.5 * (a + b) for a, b in zip(pts, pts[1:])]))
+
+    best_key = (2.0, 2.0)
     best_eer = 1.0
-    best_thr = 0.25
+    tied_thresholds: list[float] = []
+
     for thr in candidates:
         frr = sum(s < thr for s in same_scores) / len(same_scores)
         far = sum(s >= thr for s in diff_scores) / len(diff_scores)
-        gap = abs(frr - far)
-        if gap < best_diff:
-            best_diff = gap
+        key = (round(abs(frr - far), 12), round(0.5 * (frr + far), 12))
+        if key < best_key:
+            best_key = key
             best_eer = 0.5 * (frr + far)
-            best_thr = thr
+            tied_thresholds = [thr]
+        elif key == best_key:
+            tied_thresholds.append(thr)
+
+    best_thr = sum(tied_thresholds) / len(tied_thresholds) if tied_thresholds else 0.25
     return best_eer, best_thr
 
 
@@ -107,19 +120,15 @@ def main() -> None:
                 score = float(torch.dot(embs[a], embs[b]).item())
                 diff_pairs.append((rel(a), rel(b), score))
 
-    # Cross-domain impostors: labelled speakers vs bona fide In-the-Wild clips
+    # Cross-domain impostors: non-ITW labelled speakers vs unlabelled bona fide In-the-Wild clips.
+    # Skip calib:* groups because calib/* also comes from ITW and may share speakers with itw/real_*.wav.
     for g in group_names:
+        if g.startswith("calib:"):
+            continue
         for a in groups[g]:
             for b in itw_reals:
                 score = float(torch.dot(embs[a], embs[b]).item())
                 diff_pairs.append((rel(a), rel(b), score))
-
-    print(f"\n{'pair type':<14}{'clip 1':<40}{'clip 2':<40}{'cosine':>8}")
-    print("-" * 104)
-    for a, b, s in same_pairs:
-        print(f"{'SAME':<14}{a:<40}{b:<40}{s:>8.4f}")
-    for a, b, s in diff_pairs:
-        print(f"{'DIFFERENT':<14}{a:<40}{b:<40}{s:>8.4f}")
 
     same_scores = [s for _, _, s in same_pairs]
     diff_scores = [s for _, _, s in diff_pairs]
@@ -128,18 +137,112 @@ def main() -> None:
         sys.exit(1)
 
     min_same = min(same_scores)
+    mean_same = sum(same_scores) / len(same_scores)
+    max_same = max(same_scores)
+
+    min_diff = min(diff_scores)
+    mean_diff = sum(diff_scores) / len(diff_scores)
     max_diff = max(diff_scores)
+
     midpoint = 0.5 * (min_same + max_diff)
     eer, eer_thr = compute_eer(same_scores, diff_scores)
 
+    cfg_thr = DEFAULT_VERIFICATION_THRESHOLD
+    false_accepts = sum(s >= cfg_thr for s in diff_scores)
+    false_rejects = sum(s < cfg_thr for s in same_scores)
+    far_at_cfg = false_accepts / len(diff_scores)
+    frr_at_cfg = false_rejects / len(same_scores)
+
+    print(f"\nLabelled speaker groups ({len(group_names)}):")
+    for g in group_names:
+        print(f"  - {g} ({len(groups[g])} clips)")
+    if itw_reals:
+        print(f"  - unlabelled ITW bona-fide impostors ({len(itw_reals)} clips, compared vs non-ITW groups)")
+
+    lowest_same = sorted(same_pairs, key=lambda x: x[2])[:5]
+    highest_diff = sorted(diff_pairs, key=lambda x: -x[2])[:5]
+
+    print(f"\nLowest same-speaker pairs (showing up to {len(lowest_same)} of {len(same_pairs)}):")
+    for a, b, s in lowest_same:
+        print(f"  SAME       {a:<42} {b:<42} {s:+.4f}")
+
+    print(f"\nHighest different-speaker pairs (showing up to {len(highest_diff)} of {len(diff_pairs)}):")
+    for a, b, s in highest_diff:
+        print(f"  DIFFERENT  {a:<42} {b:<42} {s:+.4f}")
+
     print("\nCalibration summary")
-    print("-" * 48)
-    print(f"Same-speaker pairs ({len(same_scores)}):      min = {min_same:+.4f}, max = {max(same_scores):+.4f}")
-    print(f"Different-speaker pairs ({len(diff_scores)}): min = {min(diff_scores):+.4f}, max = {max_diff:+.4f}")
-    print(f"Separation margin (min_same - max_diff): {min_same - max_diff:.4f}")
+    print("-" * 64)
+    print(
+        f"Same-speaker pairs ({len(same_scores)}):      "
+        f"min = {min_same:+.4f}, mean = {mean_same:+.4f}, max = {max_same:+.4f}"
+    )
+    print(
+        f"Different-speaker pairs ({len(diff_scores)}): "
+        f"min = {min_diff:+.4f}, mean = {mean_diff:+.4f}, max = {max_diff:+.4f}"
+    )
+    print(f"Separation margin (min_same - max_diff): {min_same - max_diff:+.4f}")
     print(f"Equal Error Rate (EER):                  {eer * 100:.2f}% (at threshold {eer_thr:.4f})")
     print(f"Midpoint threshold:                      {midpoint:.4f}")
-    print(f"Configured app threshold:                {DEFAULT_VERIFICATION_THRESHOLD:.4f}")
+    print(f"Configured app threshold:                {cfg_thr:.4f}")
+    print(f"FAR at {cfg_thr:.4f}:                          {far_at_cfg * 100:.2f}% ({false_accepts}/{len(diff_scores)})")
+    print(f"FRR at {cfg_thr:.4f}:                          {frr_at_cfg * 100:.2f}% ({false_rejects}/{len(same_scores)})")
+
+    md_lines = [
+        "# ECAPA-TDNN Speaker Verification Threshold Calibration",
+        "",
+        f"- Model: `{MODEL_ID}`",
+        f"- Labelled speaker groups: {len(group_names)} ({sum(len(v) for v in groups.values())} clips)",
+        f"- Unlabelled ITW bona-fide impostors: {len(itw_reals)} clips (compared against non-ITW groups only)",
+        "",
+        "## Summary Metrics",
+        "",
+        "| Metric | Value |",
+        "|---|---:|",
+        f"| Same-speaker pairs | {len(same_scores)} |",
+        f"| Same-speaker cosine (min / mean / max) | {min_same:+.4f} / {mean_same:+.4f} / {max_same:+.4f} |",
+        f"| Different-speaker pairs | {len(diff_scores)} |",
+        f"| Different-speaker cosine (min / mean / max) | {min_diff:+.4f} / {mean_diff:+.4f} / {max_diff:+.4f} |",
+        f"| Separation margin (`min_same - max_diff`) | {min_same - max_diff:+.4f} |",
+        f"| Equal Error Rate (EER) | {eer * 100:.2f}% (at threshold {eer_thr:.4f}) |",
+        f"| Midpoint threshold | {midpoint:.4f} |",
+        f"| Configured app threshold | {cfg_thr:.4f} |",
+        f"| FAR at {cfg_thr:.4f} | {far_at_cfg * 100:.2f}% ({false_accepts}/{len(diff_scores)}) |",
+        f"| FRR at {cfg_thr:.4f} | {frr_at_cfg * 100:.2f}% ({false_rejects}/{len(same_scores)}) |",
+        "",
+        "## Speaker Groups Included",
+        "",
+        "| Group | Clips |",
+        "|---|---:|",
+    ]
+    for g in group_names:
+        md_lines.append(f"| `{g}` | {len(groups[g])} |")
+
+    md_lines.extend([
+        "",
+        "## Boundary Pairs",
+        "",
+        "### Lowest Same-Speaker Pairs",
+        "",
+        "| Clip 1 | Clip 2 | Cosine |",
+        "|---|---|---:|",
+    ])
+    for a, b, s in lowest_same:
+        md_lines.append(f"| `{a}` | `{b}` | {s:+.4f} |")
+
+    md_lines.extend([
+        "",
+        "### Highest Different-Speaker Pairs",
+        "",
+        "| Clip 1 | Clip 2 | Cosine |",
+        "|---|---|---:|",
+    ])
+    for a, b, s in highest_diff:
+        md_lines.append(f"| `{a}` | `{b}` | {s:+.4f} |")
+
+    out_md = ROOT / "data" / "calibration_results.md"
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    print(f"\nWrote calibration summary to {rel(out_md)}")
 
 
 if __name__ == "__main__":
