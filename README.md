@@ -189,6 +189,43 @@ All six preliminary browser trials produced the desired accept-or-reject decisio
 
 The prototype was successfully tested using WSL2 Ubuntu, Python 3.9.25, and pip 24.0. The automated prototype test suite passed. These preliminary results are not sufficient to establish general detection accuracy. Runtime validation of the new batch evaluation script and local calibration remains pending.
 
+## Final Attack Evaluation (Dec 12)
+
+The final offline attack evaluation was conducted using the enrolled user `connor`, three prerecorded genuine voice clips, and 25 synthetic speech samples from the In-the-Wild benchmark dataset. The genuine recordings included an original recording and two physical loudspeaker replays at different distances.
+
+The speaker verification threshold was 0.40, and the AntiDeepfake P(real) threshold was 0.8128.
+
+| Attack | Trials | Verdicts | Key scores |
+|---|---:|---|---|
+| Replay, liveness enabled | 3 | 3 rejected | P(real): 0.9899–0.9999 |
+| Replay, liveness disabled | 3 | 3 accepted | Cosine: 0.5288–0.5672 |
+| AI deepfakes (In-the-Wild) | 25 | 25 rejected | Maximum P(real): 0.3370 |
+| Targeted voice clone, live phrase | 0 | Not tested | N/A |
+
+### Replay Attacks
+
+All three prerecorded genuine voice samples were rejected when liveness detection was enabled. Each produced 0% word recall, with word error rates ranging from 100% to 140%.
+
+When liveness was disabled, all three recordings were accepted. Each exceeded both the speaker verification and deepfake detection thresholds. These results demonstrate that genuine prerecorded speech can satisfy identity verification and synthetic speech detection without establishing that the speaker is physically present.
+
+### AI Deepfake Attacks
+
+All 25 In-the-Wild synthetic speech samples were rejected with liveness disabled. The maximum P(real) score was 0.3370, substantially below the acceptance threshold of 0.8128. This represents a 100% observed detection rate on the evaluated benchmark subset, rather than a guarantee of generalization to unseen attacks.
+
+### Failure Cases
+
+The most significant failure was the acceptance of all three prerecorded genuine voice samples when liveness was disabled. AntiDeepfake assigned the physical replay recordings P(real) scores of 0.9999 and 0.9996, indicating that it did not distinguish these recordings from genuine speech.
+
+The randomized phrase challenge prevented these attacks when enabled. These findings demonstrate the importance of layered authentication and support the decision to disable client-side liveness bypass in the final application.
+
+The benchmark deepfakes did not impersonate the enrolled user. Targeted voice cloning and real-time voice conversion remain untested limitations.
+
+### System Validation
+
+All six unit test groups and all reported prototype end-to-end checks passed. These checks included genuine authentication, incorrect speaker rejection, deepfake rejection, replay rejection, challenge expiration, and prevention of unauthorized liveness bypass.
+
+The offline evaluation completed 31 trials with zero execution errors. Offline evaluation does not replace live browser testing.
+
 ### Threshold Calibration Results (Dec 6)
 
 The speaker verification calibration script completed successfully using public benchmark audio. The same-speaker cosine similarity was 0.7748, while four different-speaker comparisons ranged from -0.0048 to 0.0822. The separation margin was 0.6926, with an observed EER of 0.00% and a midpoint threshold of 0.4285. The configured threshold of 0.4000 correctly separated all five benchmark comparisons and was retained. These results are preliminary and do not establish population-level performance.
